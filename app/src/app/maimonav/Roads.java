@@ -169,9 +169,9 @@ final class Roads {
 
         Map<Long, List<long[]>> next = new HashMap<>();
         Set<Long> targets = new HashSet<>();
-        String wanted = plain(street);
+        Set<String> wanted = names(street);
         for (Road r : roads) {
-            boolean named = !r.name.isEmpty() && plain(r.name).equals(wanted);
+            boolean named = !r.name.isEmpty() && wanted.contains(plain(r.name));
             for (int i = 0; i < r.lat.length; i++) {
                 long k = key(r.lat[i], r.lon[i]);
                 if (named) {
@@ -289,10 +289,59 @@ final class Roads {
         }
     }
 
-    /** Lower case without "Đường", "về hướng" and the like, for comparing the two maps' names. */
+    /**
+     * The next other speed limit on the way to the turn and how far it is, or null. Only between two
+     * roads whose limits the map tells: none is guessed.
+     */
+    static int[] nextLimit(List<Road> near, Guide g) {
+        if (g.current == null || g.current.speed == 0) {
+            return null;
+        }
+        double at = 0;
+        for (int i = 0; i + 1 < g.path.size(); i++) {
+            int[] a = g.path.get(i), b = g.path.get(i + 1);
+            int speed = limit(near, a, b);
+            if (speed > 0 && speed != g.current.speed) {
+                return at < 20 ? null : new int[] {speed, (int) Math.round(at / 10) * 10};
+            }
+            at += Math.hypot(x(b[1] - a[1], a[0]), (b[0] - a[0]) * UNIT);
+        }
+        return null;
+    }
+
+    /** Of the road with these two points next to each other, or 0. */
+    private static int limit(List<Road> near, int[] a, int[] b) {
+        for (Road r : near) {
+            for (int i = 0; i + 1 < r.lat.length; i++) {
+                boolean on = r.lat[i] == a[0] && r.lon[i] == a[1], back = r.lat[i] == b[0] && r.lon[i] == b[1];
+                if (on && r.lat[i + 1] == b[0] && r.lon[i + 1] == b[1]
+                        || back && r.lat[i + 1] == a[0] && r.lon[i + 1] == a[1]) {
+                    return r.speed;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** Maps may give two names for one street, "P. Xã Đàn/Vành Đai 1"; "Ng. 12/3" is one. */
+    static Set<String> names(String street) {
+        Set<String> out = new HashSet<>();
+        for (String name : street.split("(?<!\\d)/|/(?!\\d)")) {
+            if (!plain(name).isEmpty()) {
+                out.add(plain(name));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Lower case without "Đường", "về hướng" and the like, for comparing the two maps' names. In Hanoi
+     * Google Maps writes "P. Chùa Bộc" and "Ng. 165 P. Chùa Bộc", OpenStreetMap "Ngõ 165 Phố Chùa Bộc".
+     */
     static String plain(String name) {
         return Normalizer.normalize(Turn.road(name), Normalizer.Form.NFC).toLowerCase(Locale.ROOT)
-                .replaceAll("^(đường|phố|đại lộ|đ\\.)\\s+", "")
+                .replaceAll("^ng\\.\\s*(?=\\d)", "ngõ ")
+                .replaceAll("^(ngõ \\S+ )?(đường|phố|đại lộ|đ\\.|p\\.)\\s+", "$1")
                 .replaceAll("^quốc lộ\\s*", "ql").replaceAll("^ql[.\\s]*", "ql")
                 .replaceAll("^tỉnh lộ\\s*", "tl").replaceAll("\\btháng tám$", "tháng 8")
                 .replaceAll("[\\s.-]+", " ").trim();

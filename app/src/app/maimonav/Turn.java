@@ -29,8 +29,8 @@ final class Turn {
     /** Direction from the words, or null when they do not say. */
     static String fromText(String text) {
         String t = text.toLowerCase(Locale.ROOT);
-        // Maps says "Bạn đã đến", "Đã đến nơi"; "Đến nơi lúc 10:42" is only the expected time.
-        if (t.contains("đã đến") || t.contains("arrived")) {
+        // Maps says "Bạn đã đến", "Đã đến nơi", since Android 16 "Đang đến"; "Đến nơi lúc 10:42" is only the expected time.
+        if (t.contains("đã đến") || t.contains("arrived") || t.startsWith("đang đến") || t.startsWith("arriving")) {
             return ARRIVED;
         }
         if (t.contains("vòng xuyến") || t.contains("roundabout")) {
@@ -123,6 +123,55 @@ final class Turn {
         return (((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10;
     }
 
+    /**
+     * Distance and street from the two lines of Maps' notification. Since Android 16 it is one line,
+     * "750 m · Rẽ phải vào P. Xã Đàn/Vành Đai 1", with nothing in the second.
+     */
+    static String[] parts(String title, String text) {
+        if (!text.isEmpty()) {
+            return new String[] {title, text};
+        }
+        if (title.startsWith("Hướng về ")) {
+            return new String[] {"", TOWARDS + title.substring(9)};
+        }
+        String[] two = title.split("\\s+·\\s+", 2);
+        if (two.length == 2 && metres(two[0]) >= 0) {
+            return new String[] {two[0], target(two[1])};
+        }
+        // "Đang bắt đầu chỉ đường…" and the like say nothing about the way.
+        return fromText(title) != null || title.toLowerCase(Locale.ROOT).contains(TOWARDS)
+                ? new String[] {"", target(title)} : new String[] {title, ""};
+    }
+
+    /** Only the street of a whole instruction: "Rẽ trái sau Cây xăng (ở bên trái) vào Phố Huế". */
+    private static String target(String said) {
+        int into = said.lastIndexOf(" vào ");
+        if (into >= 0) {
+            return said.substring(into + 5).trim();
+        }
+        String t = said.toLowerCase(Locale.ROOT);
+        // "Quay đầu tại Ng. 1 P. Chùa Bộc về hướng P. Chùa Bộc"
+        int from = t.startsWith("quay đầu tại ") ? 9 : t.indexOf(TOWARDS);
+        return from < 0 ? said : (t.startsWith("quay đầu tại ") ? "" : TOWARDS)
+                + said.substring(t.startsWith("quay đầu tại ") ? from : from + TOWARDS.length()).trim();
+    }
+
+    /**
+     * "16 phút · 5,0 km · Dự kiến 10:58" as Maps used to say. Since Android 16 it only says "Đến nơi lúc
+     * 10:58", and the metres left are in its progress bar. now is in minutes since midnight.
+     */
+    static String trip(String said, int metresLeft, int now) {
+        Matcher m = Pattern.compile("(\\d{1,2}):(\\d{2})").matcher(said);
+        if (said.contains("·") || metresLeft <= 0 || !m.find()) {
+            return said;
+        }
+        int minutes = Math.floorMod(Integer.parseInt(m.group(1)) * 60 + Integer.parseInt(m.group(2)) - now, 24 * 60);
+        String far = metresLeft < 1000 ? metresLeft / 10 * 10 + " m"
+                : String.format(Locale.ROOT, "%.1f km", metresLeft / 1000.0).replace('.', ',');
+        return (minutes < 60 ? minutes + " phút" : minutes / 60 + " giờ " + minutes % 60 + " phút")
+                + " · " + far + " · Dự kiến " + m.group();
+    }
+
     /** Metres, or -1 when the text holds no distance. Accepts "150 m", "1,2 km", "1.653 km", "0.3 mi". */
     static double metres(String s) {
         Matcher m = DISTANCE.matcher(s);
@@ -147,6 +196,35 @@ final class Turn {
             default:
                 return v;
         }
+    }
+
+    /**
+     * Whether the Smart Band 10 shows the turn alone, in big, and no map. was: it did so until now; Maps'
+     * distances go up and down a little, so it takes more to leave than to come.
+     */
+    static boolean close(String direction, double metres, boolean was) {
+        return (direction.equals("left") || direction.equals("right") || direction.equals("uturn"))
+                && metres > 0 && metres <= (was ? 130 : 100);
+    }
+
+    /**
+     * Whether the rider is told of going too fast. From 5 km/h over the limit, as the positions are not
+     * exact, until back at the limit. limit 0: not known, so nothing is said.
+     */
+    static boolean tooFast(int speed, int limit, boolean was) {
+        return limit > 0 && speed > limit + (was ? 0 : 4);
+    }
+
+    /**
+     * The distance to show between two of Maps', which come every 50 m, near the turn every 10 m, and not
+     * at all for the last 40 m. told: Maps' last one; gone: metres ridden since. Null when Maps has none
+     * or speaks of kilometres.
+     */
+    static String left(double told, double gone) {
+        if (told <= 0 || told >= 1000) {
+            return null;
+        }
+        return Math.max(1, Math.round((told - gone) / 10)) * 10 + " m";
     }
 
     /** Number of distance steps already passed; the watch is only told again when this grows. */
@@ -428,11 +506,17 @@ final class Turn {
 
     /** The street, then the distance left from Maps' "time, distance, arrival". No clock: the watch prints its own. */
     static String text(String distance, String street, String trip) {
+        return hasDistance(distance) || rest(trip).isEmpty() ? withTrip(street, trip) : rest(trip);
+    }
+
+    /** Both lines, whatever the title says. */
+    static String withTrip(String street, String trip) {
+        String rest = rest(trip);
+        return rest.isEmpty() ? street : street.isEmpty() ? rest : street + "\n" + rest;
+    }
+
+    private static String rest(String trip) {
         String[] parts = trip.split("\\s*·\\s*");
-        String rest = parts.length == 3 ? "Còn " + parts[1] + " · " + parts[0] : "";
-        if (!hasDistance(distance)) {
-            return rest.isEmpty() ? street : rest;
-        }
-        return rest.isEmpty() ? street : street + "\n" + rest;
+        return parts.length == 3 ? "Còn " + parts[1] + " · " + parts[0] : "";
     }
 }

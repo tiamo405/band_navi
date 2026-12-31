@@ -15,7 +15,11 @@ enum Watch {
     /** Its first screen shows only the title, so its cards put the street there. */
     GEAR_FIT("Samsung Galaxy Gear Fit (SM-R350)", "app.gearnav2", "Gear Fit"),
     /** Only text cards, through Huawei Health, posted by this app itself. */
-    HUAWEI_BAND_9("Huawei Band 9", null, "HUAWEI Band 9");
+    HUAWEI_BAND_9("Huawei Band 9", null, "HUAWEI Band 9"),
+    /** The words of the Band 9, seen on the band. It takes no pictures, so it has no map either. */
+    HUAWEI_BAND_7("Huawei Band 7", null, "HUAWEI Band 7"),
+    /** As the Band 7, through Mi Fitness. */
+    MI_BAND_10("Xiaomi Smart Band 10", null, "Xiaomi Smart Band 10");
 
     private static final String PREFS = "band_navi";
     /** Setting: the Band 9 gets a big arrow made of blocks instead of the sentence. */
@@ -30,7 +34,10 @@ enum Watch {
     static final int SOME = 2;
 
     final String label;
-    /** Prefix of the arrow packages switched on in this device's own phone app; null: no such packages. */
+    /**
+     * Prefix of the arrow packages switched on in this device's own phone app. Null: this app posts
+     * the card itself, one for all such devices, as Huawei Health and Mi Fitness mirror every one.
+     */
     final String packages;
 
     /** Start of the name it pairs under, e.g. "70mai 1234", "Gear Fit (1234)". */

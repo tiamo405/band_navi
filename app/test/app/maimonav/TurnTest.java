@@ -23,6 +23,7 @@ public class TurnTest {
         check("text right", "right", Turn.fromText("In 400 ft - Turn right"));
         check("text uturn", "uturn", Turn.fromText("Quay đầu"));
         check("text arrived", Turn.ARRIVED, Turn.fromText("Bạn đã đến 12 Lê Lợi"));
+        check("text arriving", Turn.ARRIVED, Turn.fromText("Đang đến 12 Lê Lợi"));
         check("text arrival time", null, Turn.fromText("Đến nơi lúc 10:42"));
         check("text roundabout", Turn.UNKNOWN, Turn.fromText("Tại vòng xuyến, rẽ phải"));
         check("text street only", null, Turn.fromText("0 m về hướng Cách Mạng Tháng Tám"));
@@ -96,12 +97,47 @@ public class TurnTest {
         check("near says once", "Điểm đến ở bên phải", Turn.sentence(Turn.APPROACH, "50 m", "Điểm đến ở bên phải"));
         check("near huawei", "Đích đến · 50 m", Turn.huaweiTitle(Turn.APPROACH, "50 m"));
         check("near huawei body", "Sắp đến 12 Lê Lợi", Turn.huaweiBody(Turn.APPROACH, "50 m", "12 Lê Lợi"));
+        // As Google Maps 26.50 says it on Android 17.
+        same("one line", new String[] {"750 m", "P. Xã Đàn/Vành Đai 1"}, Turn.parts("750 m · Rẽ phải vào P. Xã Đàn/Vành Đai 1", ""));
+        same("landmark", new String[] {"100 m", "Phố Huế"}, Turn.parts("100 m · Rẽ trái sau Cây xăng (ở bên trái) vào Phố Huế", ""));
+        same("one line uturn", new String[] {"30 m", "tại Ng. 1 P. Chùa Bộc về hướng P. Chùa Bộc"},
+                Turn.parts("30 m · Quay đầu tại Ng. 1 P. Chùa Bộc về hướng P. Chùa Bộc", ""));
+        same("one line start", new String[] {"", "về hướng P. Chùa Bộc"}, Turn.parts("Đi về hướng P. Chùa Bộc", ""));
+        same("one line heading", new String[] {"", "về hướng Ng. 1 P. Chùa Bộc"}, Turn.parts("Hướng về Ng. 1 P. Chùa Bộc", ""));
+        same("starting", new String[] {"Đang bắt đầu chỉ đường…", ""}, Turn.parts("Đang bắt đầu chỉ đường…", ""));
+        same("two lines", new String[] {"150 m", "Lê Lợi"}, Turn.parts("150 m", "Lê Lợi"));
+        check("one line direction", "right", Turn.fromText("750 m · Rẽ phải vào P. Xã Đàn/Vành Đai 1 P. Xã Đàn/Vành Đai 1"));
+        check("counts on", "340 m", Turn.left(350, 12));
+        check("counts to the turn", "10 m", Turn.left(50, 41));
+        check("never below", "10 m", Turn.left(50, 90));
+        check("kilometres stay as told", null, Turn.left(1200, 30));
+        check("nothing told", null, Turn.left(-1, 30));
+        check("close", true, Turn.close("left", 100, false));
+        check("not close yet", false, Turn.close("left", 110, false));
+        check("still close", true, Turn.close("left", 120, true));
+        check("straight is never close", false, Turn.close("straight", 50, false));
+        check("no distance is not close", false, Turn.close("left", -1, true));
+        check("a little over", false, Turn.tooFast(54, 50, false));
+        check("too fast", true, Turn.tooFast(55, 50, false));
+        check("still too fast", true, Turn.tooFast(51, 50, true));
+        check("fine again", false, Turn.tooFast(50, 50, true));
+        check("limit not known", false, Turn.tooFast(120, 0, false));
+        check("trip", "15 phút · 5,0 km · Dự kiến 12:38", Turn.trip("Đến nơi lúc 12:38", 5016, 12 * 60 + 23));
+        check("trip over midnight", "20 phút · 640 m · Dự kiến 0:10", Turn.trip("Đến nơi lúc 0:10", 647, 23 * 60 + 50));
+        check("old trip", trip, Turn.trip(trip, 0, 0));
+        check("trip not told", "Đến nơi lúc 12:38", Turn.trip("Đến nơi lúc 12:38", 0, 0));
+        check("start keeps the street", "về hướng P. Chùa Bộc\nCòn 550 m · 1 phút", Turn.withTrip("về hướng P. Chùa Bộc", trip));
+        check("start maimo", "Còn 550 m · 1 phút", Turn.text("0 m", "Lê Lợi", trip));
         check("near gear", "50 m - Đích đến", Turn.gearTitle(Turn.APPROACH, "50 m", "12 Lê Lợi"));
         check("near tall", "50 m Đích đến", Turn.gearTallTitle(Turn.APPROACH, "50 m", "12 Lê Lợi"));
         check("stage unknown", 0, Turn.stage(-1));
 
         System.out.println(failed == 0 ? "ALL PASSED" : failed + " FAILED");
         System.exit(failed == 0 ? 0 : 1);
+    }
+
+    private static void same(String what, String[] want, String[] got) {
+        check(what, String.join("|", want), String.join("|", got));
     }
 
     private static String classify(BufferedImage src) {

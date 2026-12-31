@@ -1,0 +1,252 @@
+<template>
+  <div class="page" @swipe="swiped">
+    <text class="wait" if="{{!map}}">Đang chờ điện thoại (1.6)</text>
+    <image class="map" if="{{map}}" src="{{map}}" @complete="shown"></image>
+    <image class="rider" if="{{rider}}" src="{{rider}}" style="left: {{x}}px; top: {{y}}px"></image>
+    <image class="camera" if="{{camera && !alone}}" src="/common/camera.png"></image>
+    <image class="eye" if="{{camera && alone}}" src="/common/camera.png"></image>
+    <text class="distance">{{distance}}</text>
+    <text class="huge">{{huge}}</text>
+    <text class="speed">{{speed}}</text>
+    <div class="cross" if="{{!alone}}" @click="leave"></div>
+    <div class="low" if="{{alone}}" @click="leave"></div>
+  </div>
+</template>
+
+<style>
+.page {
+  width: 212px;
+  height: 520px;
+  background-color: #000000;
+}
+.wait {
+  position: absolute;
+  left: 16px;
+  top: 230px;
+  width: 180px;
+  height: 60px;
+  font-size: 20px;
+  color: #b8bec6;
+  text-align: center;
+}
+.map {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 212px;
+  height: 520px;
+}
+.rider {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+}
+.camera {
+  position: absolute;
+  left: 165px;
+  top: 208px;
+  width: 40px;
+  height: 40px;
+}
+.eye {
+  position: absolute;
+  left: 90px;
+  top: 8px;
+  width: 32px;
+  height: 32px;
+}
+/* These lie where BandPicture.java leaves room for them. */
+.distance {
+  position: absolute;
+  left: 58px;
+  top: 346px;
+  width: 150px;
+  height: 60px;
+  font-size: 44px;
+  font-weight: bold;
+  color: #ffd23f;
+  text-align: center;
+}
+.huge {
+  position: absolute;
+  left: 4px;
+  top: 204px;
+  width: 204px;
+  height: 88px;
+  font-size: 64px;
+  font-weight: bold;
+  color: #ffd23f;
+  text-align: center;
+}
+.low {
+  position: absolute;
+  left: 78px;
+  top: 454px;
+  width: 56px;
+  height: 56px;
+}
+.speed {
+  position: absolute;
+  left: 7px;
+  top: 259px;
+  width: 40px;
+  height: 26px;
+  font-size: 19px;
+  font-weight: bold;
+  color: #ffffff;
+  text-align: center;
+}
+.cross {
+  position: absolute;
+  left: 156px;
+  top: 280px;
+  width: 56px;
+  height: 56px;
+}
+</style>
+
+<script>
+import app from '@system.app'
+import brightness from '@system.brightness'
+import file from '@system.file'
+import interconnect from '@system.interconnect'
+import vibrator from '@system.vibrator'
+import { collector } from '../../common/picture.js'
+
+// The phone draws the whole screen; what changes without a new picture is laid over it here: the numbers,
+// the rider and the camera.
+export default {
+  // alone: the turn without a map, with the distance in the middle.
+  private: { map: '', distance: '', huge: '', speed: '', alone: false, rider: '', x: 0, y: 0, camera: false },
+
+  onInit() {
+    this.put = collector()
+    this.old = []
+    // The picture on the screen, and the newest words, which may be for the next one.
+    this.seen = -1
+    this.words = null
+    this.sweep()
+    brightness.setKeepScreenOn({ keepScreenOn: true })
+    this.link = interconnect.instance()
+    this.link.onmessage = m => this.got(m.data)
+    this.link.onopen = () => this.say({ t: 'hi' })
+    this.say({ t: 'hi' })
+  },
+
+  say(what) {
+    this.link.send({ data: what, fail: () => {} })
+  },
+
+  got(data) {
+    let m
+    try {
+      m = typeof data === 'string' ? JSON.parse(data) : data
+    } catch (e) {
+      return
+    }
+    if (m.t === 'nav') {
+      this.words = m
+      if (m.n === this.seen) {
+        this.write()
+      }
+      // 1 a new instruction; 2 too fast, which must feel different.
+      if (m.b === 1) {
+        vibrator.vibrate({ mode: 'long' })
+      } else if (m.b === 2) {
+        vibrator.vibrate({ mode: 'short' })
+        setTimeout(() => vibrator.vibrate({ mode: 'short' }), 350)
+      }
+    } else if (m.t === 'img') {
+      const bytes = this.put(m)
+      if (bytes) {
+        this.show(bytes, m.n)
+      }
+    } else if (m.t === 'end') {
+      this.leave()
+    }
+  },
+
+  write() {
+    const m = this.words
+    // Not yet there: rather nothing than what belonged to the picture before.
+    const ready = m && m.n === this.seen
+    this.alone = ready && m.g === 1
+    this.distance = ready && !this.alone ? m.d : ''
+    this.huge = this.alone ? m.d : ''
+    this.speed = ready ? m.v : ''
+    this.camera = ready && m.c === 1
+    if (ready && m.x >= 0) {
+      this.x = m.x - 24
+      this.y = m.y - 24
+      this.rider = '/common/r' + m.a + '.png'
+    } else {
+      this.rider = ''
+    }
+  },
+
+  show(bytes, number) {
+    // Always a new name: the band remembers what it once showed under a name.
+    const uri = 'internal://files/' + Date.now() + '.png'
+    file.writeArrayBuffer({
+      uri: uri,
+      buffer: bytes,
+      success: () => {
+        this.map = uri
+        this.seen = number
+        this.write()
+        this.old.push(uri)
+        // Also when the band does not say that it is shown. Not the one before: it may still be on the screen.
+        this.drop(2)
+      },
+      fail: (data, code) => {
+        this.seen = number
+        this.write()
+        this.say({ t: 'bad', n: number, code: code })
+      }
+    })
+  },
+
+  shown() {
+    this.drop(1)
+    // The band has little memory. This alone does not stop it from restarting after some 150 pictures.
+    global.runGC()
+  },
+
+  drop(keep) {
+    while (this.old.length > keep) {
+      file.delete({ uri: this.old.shift(), fail: () => {} })
+    }
+  },
+
+  // Pictures left from the last time.
+  sweep() {
+    file.list({
+      uri: 'internal://files/',
+      success: found => (found.fileList || []).forEach(f => file.delete({ uri: f.uri, fail: () => {} })),
+      fail: () => {}
+    })
+  },
+
+  leave() {
+    this.say({ t: 'bye' })
+    brightness.setKeepScreenOn({ keepScreenOn: false })
+    app.terminate()
+  },
+
+  // The system's own gesture does nothing in an app with one page.
+  swiped(e) {
+    if (e.direction === 'right') {
+      this.leave()
+    }
+  },
+
+  onBackPress() {
+    this.leave()
+    return true
+  },
+
+  onDestroy() {
+    brightness.setKeepScreenOn({ keepScreenOn: false })
+  }
+}
+</script>

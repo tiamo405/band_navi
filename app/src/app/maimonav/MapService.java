@@ -12,6 +12,8 @@ import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.location.LocationRequest;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.SystemClock;
@@ -30,7 +32,11 @@ public class MapService extends Service implements LocationListener {
     static int lat;
     static int lon;
     static double bearing = Double.NaN;
+    /** km/h */
+    static int speed;
     private static long at;
+    /** For tests: real positions are left out for a while after a pretended one. */
+    private static long pretendedAt = -20000;
     private static boolean running;
     /** How long to keep the position after the map was closed on the band. */
     private static final long UNUSED_MS = 20000;
@@ -41,6 +47,16 @@ public class MapService extends Service implements LocationListener {
     static boolean allowed(Context c) {
         return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Also while another app is in front. From Android 10 on that is a permission of its own, and
+     * without it this service, started by a card from Google Maps, gets no position at all.
+     */
+    static boolean allowedAlways(Context c) {
+        return allowed(c) && (Build.VERSION.SDK_INT < 29
+                || c.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                == PackageManager.PERMISSION_GRANTED);
     }
 
     static boolean known() {
@@ -60,7 +76,9 @@ public class MapService extends Service implements LocationListener {
     }
 
     /** For tests over USB, without a real position. */
-    static void pretend(int testLat, int testLon, double testBearing) {
+    static void pretend(int testLat, int testLon, double testBearing, int testSpeed) {
+        speed = testSpeed;
+        pretendedAt = SystemClock.elapsedRealtime();
         lat = testLat;
         lon = testLon;
         bearing = testBearing;
@@ -74,7 +92,7 @@ public class MapService extends Service implements LocationListener {
         running = true;
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(
                 CHANNEL, "Bản đồ trên vòng tay", NotificationManager.IMPORTANCE_LOW));
-        // 1 is the Band 9 card, see Poster
+        // 1 is the card for the bands, see Poster
         startForeground(2, new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(iconOf(this))
                 .setContentTitle("Đang vẽ bản đồ lên vòng tay")
@@ -83,8 +101,15 @@ public class MapService extends Service implements LocationListener {
                         new Intent(this, MainActivity.class), 0))
                 .build());
         try {
-            getSystemService(LocationManager.class)
-                    .requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
+            LocationManager m = getSystemService(LocationManager.class);
+            if (Build.VERSION.SDK_INT >= 31 && m.hasProvider(LocationManager.FUSED_PROVIDER)) {
+                // With Wi-Fi as well: the satellites alone may take minutes to be found near buildings.
+                // Unless told, this one saves power and may be off by a hundred metres.
+                m.requestLocationUpdates(LocationManager.FUSED_PROVIDER, new LocationRequest.Builder(1000)
+                        .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build(), getMainExecutor(), this);
+            } else {
+                m.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
+            }
             Journal.add("following position");
         } catch (SecurityException | IllegalArgumentException e) {
             Journal.add("no position", e);
@@ -110,12 +135,17 @@ public class MapService extends Service implements LocationListener {
 
     @Override
     public void onLocationChanged(Location l) {
-        if (Drawing.active() || Cards.strip) {
+        if (Drawing.active() || Cards.strip || MiBand.active()) {
             usedAt = SystemClock.elapsedRealtime();
         } else if (SystemClock.elapsedRealtime() - usedAt > UNUSED_MS) {
             // The next card starts it again.
             Journal.add("position not needed");
             stopSelf();
+            return;
+        }
+        if (SystemClock.elapsedRealtime() - pretendedAt < 20000) {
+            at = SystemClock.elapsedRealtime();
+            Cards.heed(this);
             return;
         }
         if (l.hasAccuracy() && l.getAccuracy() > 50) {
@@ -127,6 +157,7 @@ public class MapService extends Service implements LocationListener {
         if (l.hasBearing() && l.getSpeed() > 1.5) {
             bearing = l.getBearing();
         }
+        speed = (int) Math.round(l.getSpeed() * 3.6);
         at = SystemClock.elapsedRealtime();
         if (at - notedAt > NOTE_MS) {
             notedAt = at;
@@ -134,6 +165,7 @@ public class MapService extends Service implements LocationListener {
                     lat / 1e6, lon / 1e6, l.getSpeed() * 3.6, bearing, l.getAccuracy(), Journal.battery()));
         }
         Cards.moved(this);
+        Cards.heed(this);
     }
 
     @Override

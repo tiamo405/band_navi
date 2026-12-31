@@ -15,6 +15,15 @@ public class RoadsTest {
         same("Đường Cách Mạng Tháng Tám", "Cách Mạng Tháng 8");
         same("Quốc lộ 51", "QL51");
         same("QL.51", "Quốc Lộ 51");
+        same("về hướng P. Chùa Bộc", "Phố Chùa Bộc");
+        same("Phạm Ngọc Thạch", "Phố Phạm Ngọc Thạch");
+        same("Ng. 165 P. Chùa Bộc", "Ngõ 165 Phố Chùa Bộc");
+        same("Ng. 115 Đ. Uy Nỗ", "Ngõ 115 Đường Uy Nỗ");
+        limits();
+        if (!Roads.names("P. Xã Đàn/Vành Đai 1").contains(Roads.plain("Phố Xã Đàn"))
+                || !Roads.names("Ng. 12/3 P. Huế").contains(Roads.plain("Ngõ 12/3 Phố Huế"))) {
+            throw new AssertionError("two names");
+        }
         int lat = 10500000, lon = 107170000, tried = 0, found = 0, wrong = 0, onRoad = 0;
         long worst = 0;
         List<Roads.Road> all = roads.around(lat, lon, 2500);
@@ -91,6 +100,34 @@ public class RoadsTest {
 
     private static double len(Roads.Road r, int i, int k) {
         return Math.hypot(Roads.x(r.lon[k] - r.lon[i], r.lat[i]), (r.lat[k] - r.lat[i]) * Roads.UNIT);
+    }
+
+    /** 50, then after some 111 m a road the map says nothing about, then 40. */
+    private static void limits() {
+        Roads.Guide g = new Roads.Guide();
+        java.util.List<Roads.Road> near = new java.util.ArrayList<>();
+        int[] speeds = {50, 0, 40};
+        for (int i = 0; i < 4; i++) {
+            g.path.add(new int[] {21000000 + i * 1000, 105000000});
+            if (i < 3) {
+                Roads.Road r = new Roads.Road();
+                r.speed = speeds[i];
+                // The second one is drawn the other way round.
+                r.lat = new int[] {21000000 + (i == 1 ? i + 1 : i) * 1000, 21000000 + (i == 1 ? i : i + 1) * 1000};
+                r.lon = new int[] {105000000, 105000000};
+                near.add(r);
+            }
+        }
+        g.current = near.get(0);
+        int[] next = Roads.nextLimit(near, g);
+        if (next == null || next[0] != 40 || next[1] != 220) {
+            throw new AssertionError("next limit " + java.util.Arrays.toString(next));
+        }
+        near.get(2).speed = 0;
+        g.current = near.get(0);
+        if (Roads.nextLimit(near, g) != null) {
+            throw new AssertionError("a limit was made up");
+        }
     }
 
     private static void same(String a, String b) {

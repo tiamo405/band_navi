@@ -14,7 +14,9 @@ import android.graphics.Typeface;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The Gear Fit screen with the instruction on top, or on the left when worn sideways, and a small
@@ -36,18 +38,46 @@ final class MapPicture {
         return Drawing.chosen(c) && p.getBoolean(MAP, false);
     }
 
-    private static synchronized Roads roads(Context c) throws IOException {
+    static synchronized Roads roads(Context c) throws IOException {
         if (roads == null) {
-            try (InputStream in = c.getAssets().open("roads.bin")) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream(6 << 20);
-                byte[] part = new byte[1 << 16];
-                for (int n; (n = in.read(part)) > 0; ) {
-                    out.write(part, 0, n);
-                }
-                roads = new Roads(out.toByteArray());
-            }
+            roads = new Roads(asset(c, "roads.bin"));
         }
         return roads;
+    }
+
+    private static byte[] asset(Context c, String name) throws IOException {
+        try (InputStream in = c.getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 16);
+            byte[] part = new byte[1 << 16];
+            for (int n; (n = in.read(part)) > 0; ) {
+                out.write(part, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static Cameras cameras;
+
+    /** Keep off the main thread. */
+    static synchronized boolean camera(Context c, int lat, int lon, double bearing, boolean was) {
+        try {
+            if (cameras == null) {
+                cameras = new Cameras(new String(asset(c, "cameras.txt"), StandardCharsets.UTF_8));
+            }
+            return cameras.ahead(lat, lon, bearing, was);
+        } catch (IOException e) {
+            Journal.add("no cameras", e);
+            return false;
+        }
+    }
+
+    /** The rider on the road, or null without a map. Keep off the main thread. */
+    static Roads.Guide here(Context c, int lat, int lon, double bearing) {
+        try {
+            return roads(c).guide(lat, lon, bearing, 0, "", "");
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     /** The strip map for the Band 9, or null when the way is not known. Keep off the main thread. */
@@ -70,19 +100,45 @@ final class MapPicture {
      */
     static Bitmap draw(Context c, boolean tall, String direction, String distance, String street, Bitmap icon,
             int lat, int lon, double bearing) {
-        double metres = Turn.metres(distance);
         String road = Turn.road(street);
-        // The turn sits near the top of the map; far turns come into view later.
         RectF map = tall ? TALL : WIDE;
-        float x = map.centerX(), y = map.bottom - (tall ? 44 : 26);
-        double scale = Math.max(0.22, Math.min(1.1, (tall ? 140 : 72) / Math.max(metres, 60)));
+        Bitmap b = Bitmap.createBitmap(tall ? Drawing.WIDTH : Drawing.HEIGHT,
+                tall ? Drawing.HEIGHT : Drawing.WIDTH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(b);
+        canvas.drawColor(Color.BLACK);
+        if (!streets(c, canvas, map, tall ? 44 : 26, tall ? 140 : 72, tall ? 0.3 : 0.24, direction, distance,
+                road, lat, lon, bearing)) {
+            return null;
+        }
+        if (tall) {
+            words(canvas, direction, distance, road, icon, Drawing.WIDTH, 80, 2);
+        } else {
+            words(canvas, direction, distance, road, icon, (int) WIDE.left - 4, 78, 3);
+        }
+        Paint edge = new Paint();
+        edge.setColor(0xFF333A42);
+        canvas.drawRect(tall ? new RectF(0, map.top - 1, map.right, map.top)
+                : new RectF(map.left - 1, 0, map.left, map.bottom), edge);
+        return b;
+    }
+
+    /**
+     * Streets, way and rider in that part of the picture; false when there is no map of this place.
+     * under: rider above the lower edge; ahead: up to the turn; small streets only above that scale.
+     */
+    private static boolean streets(Context c, Canvas canvas, RectF map, int under, int ahead, double small,
+            String direction, String distance, String road, int lat, int lon, double bearing) {
+        double metres = Turn.metres(distance);
+        // The turn sits near the top of the map; far turns come into view later.
+        float x = map.centerX(), y = map.bottom - under;
+        double scale = Math.max(0.22, Math.min(1.1, ahead / Math.max(metres, 60)));
         List<Roads.Road> near;
         Roads.Guide guide;
         try {
             Roads r = roads(c);
-            near = r.around(lat, lon, 260 / scale);
+            near = r.around(lat, lon, Math.max(260, map.height()) / scale);
             if (near.isEmpty()) {
-                return null;
+                return false;
             }
             guide = r.guide(lat, lon, bearing, metres, road, direction);
             lat = guide.lat;
@@ -92,13 +148,8 @@ final class MapPicture {
                     + (guide.path.isEmpty() ? ", way not found" : ", way found"));
         } catch (IOException | RuntimeException e) {
             Journal.add("no map", e);
-            return null;
+            return false;
         }
-
-        Bitmap b = Bitmap.createBitmap(tall ? Drawing.WIDTH : Drawing.HEIGHT,
-                tall ? Drawing.HEIGHT : Drawing.WIDTH, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(b);
-        canvas.drawColor(Color.BLACK);
         canvas.save();
         canvas.clipRect(map);
         Matrix turn = new Matrix();
@@ -110,13 +161,13 @@ final class MapPicture {
         line.setStrokeJoin(Paint.Join.ROUND);
         int[] colors = {0xFFB4BEC8, 0xFF98A3AF, 0xFF77828E, 0xFF515B66};
         float[] widths = {7, 6, 5, 3.5f};
-        String wanted = Roads.plain(road);
+        Set<String> wanted = Roads.names(road);
         for (int kind = 3; kind >= 0; kind--) {
             for (Roads.Road r : near) {
-                if (r.kind != kind || kind == 3 && scale < (tall ? 0.3 : 0.24)) {
+                if (r.kind != kind || kind == 3 && scale < small) {
                     continue;
                 }
-                boolean next = !wanted.isEmpty() && Roads.plain(r.name).equals(wanted);
+                boolean next = wanted.contains(Roads.plain(r.name));
                 line.setColor(next ? 0xFFD9A441 : colors[kind]);
                 line.setStrokeWidth(widths[kind]);
                 Path p = new Path();
@@ -145,19 +196,10 @@ final class MapPicture {
             speed(canvas, map, guide.current.speed);
         }
         canvas.restore();
-        if (tall) {
-            words(canvas, direction, distance, road, icon, Drawing.WIDTH, 80, 2);
-        } else {
-            words(canvas, direction, distance, road, icon, (int) WIDE.left - 4, 78, 3);
-        }
-        Paint edge = new Paint();
-        edge.setColor(0xFF333A42);
-        canvas.drawRect(tall ? new RectF(0, map.top - 1, map.right, map.top)
-                : new RectF(map.left - 1, 0, map.left, map.bottom), edge);
-        return b;
+        return true;
     }
 
-    private static void add(Path p, int lat, int lon, int lat0, int lon0, double scale) {
+    static void add(Path p, int lat, int lon, int lat0, int lon0, double scale) {
         float x = (float) (Roads.x(lon - lon0, lat0) * scale);
         float y = (float) (-(lat - lat0) * Roads.UNIT * scale);
         if (p.isEmpty()) {

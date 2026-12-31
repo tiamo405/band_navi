@@ -8,7 +8,9 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
@@ -19,6 +21,7 @@ import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.Set;
 import java.util.function.IntConsumer;
@@ -59,6 +62,8 @@ public class MainActivity extends Activity {
         super.onResume();
         build();
         page.postDelayed(refresh, REFRESH_MS);
+        // Usually Android has done it by then.
+        page.postDelayed(() -> MapsListener.reconnect(this), 2000);
     }
 
     @Override
@@ -84,25 +89,50 @@ public class MainActivity extends Activity {
         run(intent.getStringExtra("test"));
     }
 
-    /** Over USB: "capture" copies the band's screen, "at" is a pretended "lat,lon,bearing". */
+    /**
+     * Over USB: "capture" copies the band's screen, "at" is a pretended "lat,lon,bearing" or "lat,lon,bearing,km/h",
+     * "node" the number of the Smart Band 10 in Mi Fitness.
+     */
     private void test(Intent intent) {
         Drawing.capture = intent.getBooleanExtra("capture", false);
+        String node = intent.getStringExtra("node");
+        if (node != null) {
+            prefs().edit().putString(MiBand.NODE, node).apply();
+        }
         String at = intent.getStringExtra("at");
         if (at != null) {
             String[] n = at.split(",");
-            MapService.pretend(Integer.parseInt(n[0]), Integer.parseInt(n[1]), Double.parseDouble(n[2]));
+            MapService.pretend(Integer.parseInt(n[0]), Integer.parseInt(n[1]), Double.parseDouble(n[2]),
+                    n.length > 3 ? Integer.parseInt(n[3]) : 0);
+            // On a table there are hardly any new positions, and it takes some in a row.
+            for (int i = 0; n.length > 3 && i < 4; i++) {
+                page.postDelayed(() -> Cards.heed(this), 3000 + i * 500);
+            }
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         super.onRequestPermissionsResult(request, names, results);
+        if (MapService.allowed(this) && !MapService.allowedAlways(this)) {
+            askPosition();
+        }
         Cards.resend(this);
         build();
     }
 
+    /**
+     * Android's question offers only "while using the app". "Always" is on the settings page: asked for
+     * here, Android 13 says no by itself, without showing anything.
+     */
     private void askPosition() {
-        requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION}, 1);
+        if (MapService.allowed(this)) {
+            Toast.makeText(this, "Quyền › Vị trí › Luôn cho phép", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)));
+        } else {
+            requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION}, 1);
+        }
     }
 
     /** Builds the whole page for the chosen device. */
@@ -259,7 +289,7 @@ public class MainActivity extends Activity {
                 Ui.below(this, Ui.size(this, -1, -2), 14));
         options.addView(choice(new String[] {"Chữ", "Vẽ hình", "Bản đồ"}, map ? 2 : draw ? 1 : 0, i -> {
             prefs().edit().putBoolean(Drawing.DRAW, i > 0).putBoolean(MapPicture.MAP, i == 2).apply();
-            if (i == 2 && !MapService.allowed(this)) {
+            if (i == 2 && !MapService.allowedAlways(this)) {
                 askPosition();
             }
         }), Ui.below(this, Ui.size(this, -1, -2), 6));
@@ -310,18 +340,23 @@ public class MainActivity extends Activity {
     }
 
     private View textPreview() {
-        boolean huawei = Watch.chosen(this) == Watch.HUAWEI_BAND_9;
+        Watch now = Watch.chosen(this);
+        boolean band9 = now == Watch.HUAWEI_BAND_9;
         LinearLayout box = Ui.row(this);
-        boolean drawn = Watch.huaweiDrawn(this), map = Watch.huaweiMap(this);
-        box.addView(huawei ? Preview.huawei(this, sample, drawn, map) : Preview.maimo(this, sample));
-        if (huawei) {
+        boolean drawn = band9 && Watch.huaweiDrawn(this), map = band9 && Watch.huaweiMap(this);
+        boolean mi = now == Watch.MI_BAND_10, miMap = mi && prefs().getBoolean(MiBand.MAP, false);
+        boolean plain = miMap && MiBand.plain(this);
+        box.addView(miMap ? Preview.miBand(this, sample)
+                : now.packages == null ? Preview.huawei(this, sample, drawn, map)
+                : Preview.maimo(this, sample));
+        if (band9) {
             LinearLayout options = Ui.column(this);
             options.setPadding(Ui.dp(this, 18), 0, 0, 0);
             options.addView(Ui.text(this, "Kiểu hiển thị", 13, Ui.SOFT, true));
             options.addView(choice(new String[] {"Chữ", "Vẽ hình ★", "Bản đồ ★"}, map ? 2 : drawn ? 1 : 0, i -> {
                         prefs().edit().putBoolean(Watch.HUAWEI_DRAW, i > 0)
                                 .putBoolean(Watch.HUAWEI_MAP, i == 2).apply();
-                        if (i == 2 && !MapService.allowed(this)) {
+                        if (i == 2 && !MapService.allowedAlways(this)) {
                             askPosition();
                         }
                     }),
@@ -333,8 +368,53 @@ public class MainActivity extends Activity {
             box.addView(options, Ui.share(this, -2));
             return box;
         }
-        TextView note = Ui.text(this, "Maimo sẽ hiện như thế này. Đồng hồ này chỉ nhận chữ.",
-                14, Ui.SOFT, false);
+        if (mi) {
+            LinearLayout options = Ui.column(this);
+            options.setPadding(Ui.dp(this, 18), 0, 0, 0);
+            options.addView(Ui.text(this, "Kiểu hiển thị", 13, Ui.SOFT, true));
+            options.addView(choice(new String[] {"Chữ", "Chỉ dẫn", "Bản đồ"}, plain ? 1 : miMap ? 2 : 0, i -> {
+                prefs().edit().putBoolean(MiBand.MAP, i > 0).putBoolean(MiBand.PLAIN, i == 1).apply();
+                if (i > 0 && !MapService.allowedAlways(this)) {
+                    askPosition();
+                }
+            }), Ui.below(this, Ui.size(this, -1, -2), 6));
+            options.addView(Ui.text(this, plain ? "Mũi tên và số mét thật to, không có bản đồ. Nhẹ cho vòng và đỡ tốn pin hơn. "
+                    + "Cần app “Chỉ đường” trên vòng."
+                    : miMap ? "Bản thử nghiệm. Cần app “Chỉ đường” trên vòng. "
+                    + "Không gửi được bản đồ thì vòng nhận thẻ chữ."
+                    : "Vòng sẽ nhận đúng các chữ này; cách bày trên màn hình có thể khác.", 14, Ui.SOFT, false),
+                    Ui.below(this, Ui.size(this, -1, -2), 12));
+            if (miMap) {
+                CheckBox tick = new CheckBox(this);
+                tick.setText("Rung khi quá tốc độ");
+                tick.setTextSize(15);
+                tick.setTextColor(Ui.INK);
+                tick.setButtonTintList(ColorStateList.valueOf(Ui.BLUE));
+                tick.setChecked(MiBand.buzzes(this));
+                tick.setOnClickListener(v -> prefs().edit().putBoolean(MiBand.BUZZ, tick.isChecked()).apply());
+                options.addView(tick, Ui.below(this, Ui.size(this, -1, -2), 10));
+                CheckBox eye = new CheckBox(this);
+                eye.setText("Báo camera phạt nguội");
+                eye.setTextSize(15);
+                eye.setTextColor(Ui.INK);
+                eye.setButtonTintList(ColorStateList.valueOf(Ui.BLUE));
+                eye.setChecked(MiBand.cameras(this));
+                eye.setOnClickListener(v -> {
+                    prefs().edit().putBoolean(MiBand.CAMERAS, eye.isChecked()).apply();
+                    Cards.resend(this);
+                });
+                options.addView(Ui.text(this, "Tắt thì vòng chỉ chuyển đỏ. Chỉ báo ở đường có số liệu giới hạn, "
+                        + "luôn theo biển báo thật.", 12, Ui.SOFT, false));
+                options.addView(eye, Ui.below(this, Ui.size(this, -1, -2), 6));
+                options.addView(Ui.text(this, "Chỉ có Hà Nội, theo danh sách công an công bố 4/2026. Có thể thiếu "
+                        + "hoặc sai.", 12, Ui.SOFT, false));
+            }
+            box.addView(options, Ui.share(this, -2));
+            return box;
+        }
+        TextView note = Ui.text(this, now == Watch.MAIMO
+                ? "Maimo sẽ hiện như thế này. Đồng hồ này chỉ nhận chữ."
+                : "Band 7 sẽ hiện như thế này. Vòng không nhận ảnh nên không có bản đồ.", 14, Ui.SOFT, false);
         note.setPadding(Ui.dp(this, 18), 0, 0, 0);
         box.addView(note, Ui.share(this, -2));
         return box;
@@ -394,8 +474,14 @@ public class MainActivity extends Activity {
         if (test == null) {
             return;
         }
+        String[] any = test.split("\\|");
+        if (any.length == 4) {
+            // "left|150 m|Phố Huế|7 phút · 2,4 km · Dự kiến 10:24"
+            Cards.sample(this, any[0], any[1], any[2], any[3]);
+            return;
+        }
         if (test.equals("close")) {
-            Drawing.clear();
+            Cards.clear(this);
             return;
         }
         if (test.equals("blocks")) {
@@ -419,7 +505,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (test.equals("near")) {
-            Cards.sample(this, Turn.APPROACH, "200 m", "12 Lê Lợi");
+            Cards.sample(this, Turn.APPROACH, "200 m", "12 Lê Lợi", "");
             return;
         }
         if (test.equals("card")) {
@@ -429,7 +515,7 @@ public class MainActivity extends Activity {
         Sample s = Sample.of(test);
         if (s != null) {
             sample = s;
-            Cards.sample(this, s.id, s.distance, s.street);
+            Cards.sample(this, s.id, s.distance, s.street, "");
             build();
         }
     }
@@ -441,30 +527,51 @@ public class MainActivity extends Activity {
         box.setBackground(Ui.box(this, 0xFFFFFFFF, 16));
         int pad = Ui.dp(this, 16);
         box.setPadding(pad, 0, pad, 0);
+        if (!getSystemService(NotificationManager.class).areNotificationsEnabled()) {
+            // Not every phone with Android 13 or later asks by itself; without it no band gets a card.
+            addSetting(box, "Quyền gửi thông báo", "Bật trong cài đặt",
+                    () -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
+            addLine(box);
+        }
+        if (!getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {
+            // Some phones freeze an app in the background, and it hears nothing of Google Maps.
+            addSetting(box, "Chạy nền khi chỉ đường", "Cho phép",
+                    () -> startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.fromParts("package", getPackageName(), null))));
+            addLine(box);
+        }
         addSetting(box, "Quyền đọc thông báo", canReadMaps() ? "Đã bật · Mở cài đặt" : "Bật trong cài đặt",
                 () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         addLine(box);
         addSetting(box, "Nhật ký chuyến đi", "Xem", this::showJournal);
-        if (gear && MapPicture.chosen(this)) {
+        Watch now = Watch.chosen(this);
+        if (gear && MapPicture.chosen(this) || now == Watch.HUAWEI_BAND_9 && Watch.huaweiMap(this)
+                || MiBand.chosen(this)) {
             addLine(box);
-            boolean allowed = MapService.allowed(this);
-            addSetting(box, "Vị trí cho bản đồ", allowed ? "Đã cho phép" : "Cho phép", () -> {
+            boolean allowed = MapService.allowedAlways(this);
+            addSetting(box, "Vị trí cho bản đồ", allowed ? "Đã cho phép" : "Chọn “Luôn cho phép”", () -> {
                 if (!allowed) {
                     askPosition();
                 }
             });
             addLine(box);
-            TextView from = Ui.text(this, "Bản đồ có Sài Gòn và Bà Rịa. Vị trí chỉ dùng trên máy này. "
-                    + "Dữ liệu © những người đóng góp OpenStreetMap.", 13, Ui.SOFT, false);
+            TextView from = Ui.text(this, "Bản đồ có Hà Nội, Sài Gòn và Bà Rịa. Vị trí chỉ dùng trên máy này. "
+                    + "Dữ liệu © những người đóng góp OpenStreetMap; tọa độ camera từ vn-road-data, ODbL.", 13, Ui.SOFT, false);
             from.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
             box.addView(from);
         }
-        if (Watch.chosen(this) == Watch.HUAWEI_BAND_9) {
+        if (now.packages == null) {
             addLine(box);
-            TextView tip = Ui.text(this, "Trong Huawei Health, mở Band 9 › Thông báo, bật thông báo "
+            String band = now == Watch.HUAWEI_BAND_9 ? "Band 9" : "Band 7";
+            TextView tip = Ui.text(this, now == Watch.MI_BAND_10
+                    ? "Trong Mi Fitness, mở mục thông báo của vòng, bật app “Band_Navi” và tắt mục chỉ báo "
+                    + "khi điện thoại khóa màn hình: lúc dẫn đường màn hình đang mở.\n\n"
+                    + "Cho Mi Fitness tự khởi chạy và chạy nền."
+                    : "Trong Huawei Health, mở " + band + " › Thông báo, bật thông báo "
                     + "rồi bật app “Band_Navi”.\n\n"
-                    + "Trên Band 9, vào Cài đặt › Thông báo: bật mục sáng màn hình khi có tin nhắn, "
-                    + "và bỏ chọn mục chỉ sáng khi đeo trên tay.", 13, Ui.SOFT, false);
+                    + "Trên " + band + ", vào Cài đặt › Thông báo: bật mục sáng màn hình khi có tin nhắn "
+                    + "(nếu có), và bỏ chọn mục chỉ sáng khi đeo trên tay.", 13, Ui.SOFT, false);
             tip.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
             box.addView(tip);
         }

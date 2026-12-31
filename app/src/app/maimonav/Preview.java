@@ -97,7 +97,10 @@ final class Preview {
         return v;
     }
 
-    /** As photographed on the band: its own message icon, title, street, age and a delete button. */
+    /**
+     * As photographed on the Band 9: its own message icon, title, street, age and a delete button.
+     * Also stands in for the Band 7 and the text cards of the Smart Band 10, which get the same words.
+     */
     static View huawei(Context c, Sample chosen, boolean drawn, boolean map) {
         // The map is of one real corner, so it needs that corner's words.
         String[] corner = map ? corner(c) : null;
@@ -188,6 +191,21 @@ final class Preview {
             }
         }
         return b;
+    }
+
+    /** Our own app on the Smart Band 10. */
+    static View miBand(Context c, Sample s) {
+        // The map of one real corner, in Hanoi, needs that corner's words.
+        boolean corner = s == Sample.RIGHT;
+        String distance = corner ? "180 m" : s.distance;
+        BandPicture p = BandPicture.draw(c, s.id, distance, corner ? "Đ. Lạc Long Quân" : s.street,
+                "7 phút · 2,4 km · Dự kiến 10:24", null, corner, 21048340, 105808148, 286, MiBand.plain(c), false);
+        ImageView v = new ImageView(c);
+        v.setImageBitmap(BandPicture.withNumbers(p, distance, p.speed ? 47 : -1));
+        v.setBackground(Ui.box(c, 0xFF000000, 61));
+        v.setClipToOutline(true);
+        v.setLayoutParams(Ui.size(c, 122, 300));
+        return v;
     }
 
     static View maimo(Context c, Sample s) {

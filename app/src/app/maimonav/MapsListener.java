@@ -1,6 +1,10 @@
 package app.maimonav;
 
 import android.app.Notification;
+import android.app.NotificationManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
@@ -10,11 +14,16 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
+import java.util.Calendar;
+
 /** Turns Google Maps' navigation notification into short cards for the watch. Ignores all others. */
 public class MapsListener extends NotificationListenerService {
     private static final String TAG = "MaimoNav";
     private static final String MAPS = "com.google.android.apps.maps";
     private static final int SIZE = 48;
+
+    /** Android really hands us the notifications; the permission alone does not say so. */
+    static boolean connected;
 
     private String lastTurn = "";
     private String lastText = "";
@@ -29,8 +38,32 @@ public class MapsListener extends NotificationListenerService {
     /** Picks up a route that was already running, e.g. after the phone restarted this service. */
     @Override
     public void onListenerConnected() {
+        connected = true;
+        Journal.add("notifications connected");
         for (StatusBarNotification sbn : getActiveNotifications()) {
             onNotificationPosted(sbn);
+        }
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        connected = false;
+        Journal.add("notifications disconnected");
+    }
+
+    /**
+     * Android connects this service once, after an update or a restart. ColorOS refuses that while the app
+     * is not running, and nobody tries again. Off and on makes Android connect it anew.
+     */
+    static void reconnect(Context c) {
+        ComponentName me = new ComponentName(c, MapsListener.class);
+        if (connected || !c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(me)) {
+            return;
+        }
+        Journal.add("notifications not connected, trying again");
+        for (int state : new int[] {PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED}) {
+            c.getPackageManager().setComponentEnabledSetting(me, state, PackageManager.DONT_KILL_APP);
         }
     }
 
@@ -41,14 +74,15 @@ public class MapsListener extends NotificationListenerService {
         }
         Notification n = sbn.getNotification();
         Bundle x = n.extras;
-        String distance = string(x, Notification.EXTRA_TITLE);
-        String street = string(x, Notification.EXTRA_TEXT);
-        String text = distance + " | " + street;
+        String title = string(x, Notification.EXTRA_TITLE);
+        String[] parts = Turn.parts(title, string(x, Notification.EXTRA_TEXT));
+        String distance = parts[0], street = parts[1];
+        String text = title + " | " + street;
         if (!text.equals(lastText)) {
             lastText = text;
             Journal.add("Maps: " + text);
         }
-        String direction = Turn.fromText(distance + " " + street);
+        String direction = Turn.fromText(title + " " + street);
         if (Turn.ARRIVED.equals(direction)) {
             if (!direction.equals(lastTurn)) {
                 lastTurn = direction;
@@ -60,7 +94,10 @@ public class MapsListener extends NotificationListenerService {
             return;
         }
         Bitmap icon = bitmap(n.getLargeIcon());
-        String trip = string(x, Notification.EXTRA_SUB_TEXT);
+        Calendar now = Calendar.getInstance();
+        String trip = Turn.trip(string(x, Notification.EXTRA_SUB_TEXT),
+                x.getInt(Notification.EXTRA_PROGRESS_MAX) - x.getInt(Notification.EXTRA_PROGRESS),
+                now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE));
         if (direction == null) {
             direction = fromIcon(icon);
             // Once told, it stays: the two distances are rounded and may drift apart again.
@@ -75,7 +112,7 @@ public class MapsListener extends NotificationListenerService {
         int stage = Turn.stage(Turn.metres(distance));
         // A new instruction, or a distance step closer. Not every metre: each card buzzes the watch.
         if (turn.equals(lastTurn) && stage <= lastStage) {
-            Cards.distance(distance);
+            Cards.distance(this, distance);
             return;
         }
         lastTurn = turn;

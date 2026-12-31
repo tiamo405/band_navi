@@ -1,0 +1,7 @@
+{
+  "name": "band-navi",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "release": "aiot release" },
+  "devDependencies": { "@aiot-toolkit/jsc": "1.0.10", "aiot-toolkit": "2.0.5" }
+}

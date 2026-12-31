@@ -1,0 +1,22 @@
+{
+  "package": "app.maimonav",
+  "name": "Chỉ đường",
+  "icon": "/common/icon.png",
+  "versionName": "1.6.0",
+  "versionCode": 7,
+  "minPlatformVersion": 1000,
+  "deviceTypeList": ["watch"],
+  "features": [
+    { "name": "system.interconnect" },
+    { "name": "system.file" },
+    { "name": "system.vibrator" },
+    { "name": "system.brightness" },
+    { "name": "system.app" }
+  ],
+  "config": { "logLevel": "log", "designWidth": 212 },
+  "display": { "backgroundColor": "#000000" },
+  "router": {
+    "entry": "pages/index",
+    "pages": { "pages/index": { "component": "index" } }
+  }
+}

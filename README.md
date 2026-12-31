@@ -10,6 +10,8 @@ App đọc thông báo dẫn đường của Google Maps rồi gửi hướng r�
 | Maimo Watch R | Chữ và mũi tên | Maimo Fit |
 | Samsung Galaxy Gear Fit (SM-R350) | Chữ, hình vẽ, bản đồ; màn ngang và dọc | Gear Fit Manager |
 | Huawei Band 9 | Chữ và mũi tên; hình vẽ và bản đồ bằng ký tự (thử nghiệm ★) | Huawei Health |
+| Huawei Band 7 | Chữ và mũi tên; vòng không nhận ảnh nên không có bản đồ | Huawei Health |
+| Xiaomi Smart Band 10 | Chữ và mũi tên; qua app riêng trên vòng (thử nghiệm ★): chỉ dẫn to hoặc bản đồ | Mi Fitness |
 
 Đã thử trên Galaxy Note 8 (Android 9). Chưa kiểm chứng đầy đủ trên đường thật: luôn nhìn đường trước.
 
@@ -24,9 +26,28 @@ Hình minh họa theo bản thiết kế; màn hình thật khác đôi chút v�
 ![Màn hình app khi chọn từng thiết bị](docs/ung-dung.png)
 
 Chọn thiết bị ở trên cùng, xem trước đúng nội dung sẽ gửi, rồi bấm gửi thử. Hình Gear Fit là hình app thật sự gửi
-sang; Watch R và Band 9 là hình mô phỏng theo màn hình thật.
+sang; Watch R và Band 9 là hình mô phỏng theo màn hình thật. Band 7 và Smart Band 10 tạm dùng hình của Band 9:
+đúng chữ, chưa chắc đúng cách bày.
 
 ## Build
+
+### Linux, bằng Docker: chỉ `main.apk`
+
+Đủ cho Band 9, Band 7 và Smart Band 10. Chạy:
+
+```bash
+./app/build.sh
+```
+
+SDK và thư viện nằm trong image `band-navi-build`, không cài gì lên máy; xóa bằng `docker rmi band-navi-build`.
+Kết quả là `app/out/main.apk`. Khóa ký `app/debug.keystore` dùng chung với cách build trên Windows, xem dưới.
+
+### App trên Smart Band 10
+
+`./band/build.sh` (Docker, chạy sau `app/build.sh` vì dùng chung khóa ký) tạo `app/out/band.rpk`. Mi Fitness không cài được
+app ngoài: cài bằng Gadgetbridge, cách làm ở `docs/README.md`.
+
+### Windows: đủ mọi APK
 
 Cần Windows PowerShell, không dùng Gradle. Các thành phần sau không kèm trong kho:
 
@@ -36,6 +57,8 @@ Cần Windows PowerShell, không dùng Gradle. Các thành phần sau không kè
 - `tools\platform-tools` (adb)
 - `app\libs\cup-v1.0.0.jar`: thư viện CUP của Samsung, có trong
   [Samsung-Gear-Fit-Xamarin-Binding](https://github.com/wsvdmeer/Samsung-Gear-Fit-Xamarin-Binding)
+- `app\libs\xms-wearable.jar`: SDK của Xiaomi, là `classes.jar` trong `xms-wearable-lib_1.4_release.aar` của
+  [gói mẫu](https://cdn.cnbj3-fusion.fds.api.mi-img.com/quickapp-vela/interconnect_dev_test_demo.zip)
 
 Chạy `app\build.ps1`; các APK nằm trong `app\out`. Lần đầu script tự tạo khóa ký `app\debug.keystore`.
 Giữ khóa này: bản cập nhật phải ký cùng khóa với bản đang cài.
@@ -43,11 +66,15 @@ Giữ khóa này: bản cập nhật phải ký cùng khóa với bản đang c�
 ## Cài đặt
 
 1. Cài `main.apk`; thêm `left`, `right`, `straight`, `uturn`, `card` cho Watch R, và các `gear-*` cho Gear Fit.
-2. Cho Band_Navi quyền đọc thông báo và vị trí.
+2. Cho Band_Navi quyền đọc thông báo. Muốn có bản đồ (Gear Fit, Band 9) thì cho cả quyền vị trí; từ Android 10 phải chọn
+   **Luôn cho phép**, nếu không app chạy nền sẽ không có vị trí và chỉ hiện mũi tên.
+   App còn hiện dòng "Chạy nền khi chỉ đường" hoặc "Quyền gửi thông báo" thì bấm cho phép cả hai.
 3. Bật thông báo trong app của thiết bị: các app RẼ TRÁI, RẼ PHẢI... cho Watch R; các app "Gear ..." cho Gear Fit;
-   Band_Navi cho Band 9. Tắt mục Band_Navi trong Gear Fit Manager để thẻ của Band 9 không bị chép sang;
-   với Maimo Fit, thẻ Band 9 có sẵn thanh tiến trình trống để app đó bỏ qua.
-4. Trên Band 9, vào Cài đặt › Thông báo: bật mục sáng màn hình khi có tin nhắn, bỏ chọn mục chỉ sáng khi đeo trên tay.
+   Band_Navi cho Band 9, Band 7 (Huawei Health) và Smart Band 10 (Mi Fitness). Các vòng này nhận chung một thẻ.
+   Tắt mục Band_Navi trong Gear Fit Manager để thẻ đó không bị chép sang; với Maimo Fit, thẻ có sẵn thanh tiến
+   trình trống để app đó bỏ qua (trừ khi có gửi cho Smart Band 10). Trong Mi Fitness, tắt thêm mục chỉ báo khi điện
+   thoại khóa màn hình.
+4. Trên Band 9 và Band 7, vào Cài đặt › Thông báo: bật mục sáng màn hình khi có tin nhắn, bỏ chọn mục chỉ sáng khi đeo trên tay.
 
 ## Mốc nhắc
 
@@ -62,5 +89,9 @@ Trong `app\test`: `TurnTest` (nhận hướng rẽ), `RoadsTest` (tìm đường
 
 ## Dữ liệu bản đồ
 
-`app\assets-main\assets\roads.bin` gồm Sài Gòn và Bà Rịa, tạo bằng `map\make_roads.py`.
+Camera phạt nguội (`cameras.txt`, chỉ Hà Nội): tên theo danh sách của Công an Hà Nội, tọa độ từ
+[vn-road-data](https://github.com/vungoduyhd/vn-road-data), © OpenStreetMap contributors, ODbL. Có thể thiếu hoặc sai.
+
+`app\assets-main\assets\roads.bin` gồm Hà Nội, Sài Gòn và Bà Rịa, tạo bằng `map\make_roads.py`.
+Thêm vùng mới: tải đường của vùng đó từ Overpass rồi ghép vào file cũ (câu truy vấn Hà Nội ở `docs/README.md`).
 Dữ liệu © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), giấy phép ODbL.

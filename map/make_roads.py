@@ -2,6 +2,8 @@
 
 usage: python make_roads.py roads.bin Saigon.osm.pbf baria.json ...
 .json files are Overpass answers to: way[highway](south,west,north,east); out tags geom;
+An older roads.bin among the sources is kept as it is, to add a region without its sources; do not add
+a region it already has.
 Data (c) OpenStreetMap contributors, ODbL.
 
 roads.bin, big endian:
@@ -13,6 +15,7 @@ roads.bin, big endian:
 Offsets count from the start of the file. A cell is 0.005 degrees square: key = row * 100000 + col.
 """
 import json
+import os
 import re
 import struct
 import sys
@@ -112,6 +115,26 @@ def from_json(src):
                 yield w
 
 
+def from_bin(src):
+    with open(src, 'rb') as f:
+        b = f.read()
+    cells, = struct.unpack_from('>i', b, 4)
+    at = 8 + 12 * cells
+    count, = struct.unpack_from('>i', b, at)
+    at += 4
+    names = []
+    for _ in range(count):
+        n, = struct.unpack_from('>H', b, at)
+        names.append(b[at + 2:at + 2 + n].decode())
+        at += 2 + n
+    at += 4 * sum(struct.unpack_from('>i', b, 16 + 12 * i)[0] for i in range(cells))
+    while at < len(b):
+        cls, speed, one, name, n = struct.unpack_from('>BHBiH', b, at)
+        at += 10
+        yield cls, speed, one, names[name] if name >= 0 else '', list(struct.iter_unpack('>ii', b[at:at + 8 * n]))
+        at += 8 * n
+
+
 def from_pbf(src):
     ways = []
     node_blocks = []
@@ -156,7 +179,8 @@ def from_pbf(src):
 
 
 def main(dst, sources):
-    ways = [w for s in sources for w in (from_json if s.endswith('.json') else from_pbf)(s)]
+    readers = {'.json': from_json, '.bin': from_bin}
+    ways = [w for s in sources for w in readers.get(os.path.splitext(s)[1], from_pbf)(s)]
     names, order = {}, []
     body, cells = bytearray(), {}
     kept = 0

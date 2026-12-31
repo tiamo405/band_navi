@@ -6,6 +6,8 @@ $bt = "$tools\build-tools_r34-windows\android-14"
 $jar = "$tools\platform-34-ext7_r03\android-34\android.jar"
 # Samsung's old CUP library, to draw on the Gear Fit; from github.com/wsvdmeer/Samsung-Gear-Fit-Xamarin-Binding
 $cup = "$root\libs\cup-v1.0.0.jar"
+# Xiaomi's wearable SDK, to reach our app on the Smart Band 10: classes.jar out of xms-wearable-lib_1.4_release.aar
+$xms = "$root\libs\xms-wearable.jar"
 $env:JAVA_HOME = (Get-ChildItem "$tools\jdk" -Directory | Select-Object -First 1).FullName
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 $out = "$root\out"; $work = "$out\work"
@@ -103,9 +105,9 @@ function Save-GearIcon([string]$Kind, [string]$Path) {
 # --- code, shared by every package
 Get-ChildItem "$work\classes" -Recurse -Filter *.class | Remove-Item
 $src = Get-ChildItem "$root\src" -Recurse -Filter *.java | ForEach-Object FullName
-Invoke-Tool 'javac' (@('-encoding', 'UTF-8', '--release', '8', '-Xlint:-options', '-cp', "$jar;$cup", '-d', "$work\classes") + $src)
+Invoke-Tool 'javac' (@('-encoding', 'UTF-8', '--release', '8', '-Xlint:-options', '-cp', "$jar;$cup;$xms", '-d', "$work\classes") + $src)
 $cls = Get-ChildItem "$work\classes" -Recurse -Filter *.class | ForEach-Object FullName
-Invoke-Tool "$bt\d8.bat" (@('--min-api', '28', '--lib', $jar, '--output', "$work\dex", $cup) + $cls)
+Invoke-Tool "$bt\d8.bat" (@('--min-api', '28', '--lib', $jar, '--output', "$work\dex", $cup, $xms) + $cls)
 
 # --- local signing key (keep it: updates must use the same key)
 $ks = "$root\debug.keystore"
@@ -144,7 +146,7 @@ foreach ($p in $packages) {
         Save-GearIcon $kind "$res\icon.png"
     } else { Save-Icon $kind "$res\icon.png" }
     if ($p.kind -eq 'main') {
-        $perm = '<permission android:name="app.maimonav.permission.POST" android:protectionLevel="signature"/><uses-permission android:name="app.maimonav.permission.POST"/><uses-permission android:name="android.permission.BLUETOOTH"/><uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>'
+        $perm = '<permission android:name="app.maimonav.permission.POST" android:protectionLevel="signature"/><uses-permission android:name="app.maimonav.permission.POST"/><uses-permission android:name="android.permission.BLUETOOTH"/><uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>'
         $body = '<meta-data android:name="SAMSUNG_CUP_APP" android:value="Band_Navi;icon;true"/><activity android:name="app.maimonav.MainActivity" android:exported="true" android:launchMode="singleTop" android:theme="@android:style/Theme.Material.Light.NoActionBar"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter><intent-filter><action android:name="com.samsung.android.sdk.cup"/></intent-filter></activity><service android:name="app.maimonav.MapService"/><service android:name="app.maimonav.MapsListener" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"><intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter></service>'
     } else {
         $perm = ''
@@ -165,8 +167,8 @@ $perm
     Invoke-Tool "$bt\aapt2.exe" @('compile', '--dir', "$d\res", '-o', "$d\res.zip")
     Invoke-Tool "$bt\aapt2.exe" @('link', '-I', $jar, '--manifest', "$d\AndroidManifest.xml", '-o', "$d\raw.apk", "$d\res.zip")
     Invoke-Tool 'jar' @('uf', "$d\raw.apk", '-C', "$work\dex", 'classes.dex')
-    # Streets for the map on the band, made by map\make_roads.py.
-    if ($p.id -eq 'app.maimonav') { Invoke-Tool 'jar' @('uf', "$d\raw.apk", '-C', "$root\assets-main", 'assets/roads.bin') }
+    # Streets for the map on the band, made by map\make_roads.py, and the cameras.
+    if ($p.id -eq 'app.maimonav') { Invoke-Tool 'jar' @('uf', "$d\raw.apk", '-C', "$root\assets-main", 'assets') }
     Invoke-Tool "$bt\zipalign.exe" @('-f', '4', "$d\raw.apk", "$d\aligned.apk")
     Invoke-Tool "$bt\apksigner.bat" @('sign', '--ks', $ks, '--ks-pass', 'pass:android', '--out', "$out\$name.apk", "$d\aligned.apk")
     "built $name.apk $((Get-Item "$out\$name.apk").Length) bytes"
